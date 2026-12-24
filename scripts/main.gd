@@ -272,6 +272,8 @@ func _sell_product(key: String) -> void:
     _refresh_ui()
     _refresh_products()
     _refresh_finance_report()
+    _refresh_branch_panel()
+    _refresh_market_panel()
     _save_game()
 
 func _refresh_ui() -> void:
@@ -430,18 +432,14 @@ func _serve_customer() -> void:
         status_text = _tr("لا يوجد مخزون متاح لخدمة العميل.", "No stock available to serve this customer.")
     else:
         var key: String = available[0]
+        var sale_price := _market_sale_price(key)
         stock[key] -= 1
-        coins += int(prices[key])
-        sales_total += int(prices[key])
+        coins += sale_price
+        sales_total += sale_price
         cost_of_goods_sold += int(costs[key])
         branch_cogs[active_branch] = int(branch_cogs.get(active_branch, 0)) + int(costs[key])
         customers_served += 1
-        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[key])
-        customer_satisfaction = mini(100, customer_satisfaction + 1)
-        var sale_price := _market_sale_price(key)
-        coins += sale_price - int(prices[key])
-        sales_total += sale_price - int(prices[key])
-        branch_revenue[active_branch] += sale_price - int(prices[key])
+        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + sale_price
         _apply_competition_effect(key)
         _record_invoice("SALE", key, 1, sale_price, sale_price)
         status_text = _tr("تمت خدمة عميل وبيع ", "Customer served; sold ") + _product_name(key)
@@ -450,6 +448,8 @@ func _serve_customer() -> void:
     _refresh_products()
     _refresh_office_report()
     _refresh_finance_report()
+    _refresh_branch_panel()
+    _refresh_market_panel()
     _save_game()
 
 func _hire_employee() -> void:
