@@ -49,12 +49,19 @@ jobs:
       - name: Configure Android SDK paths for Godot
         run: |
           mkdir -p ~/.config/godot
+          JAVA_BIN="$(readlink -f "$(command -v java)")"
+          JAVA_HOME_DETECTED="$(dirname "$(dirname "$JAVA_BIN")")"
+          echo "Using Java at: $JAVA_HOME_DETECTED"
+          test -x "$JAVA_HOME_DETECTED/bin/java"
           cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
           [resource]
           export/android/android_sdk_path = "$ANDROID_HOME"
-          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME_DETECTED"
           EOF
+          cat ~/.config/godot/editor_settings-4.3.tres
+          test -x "$ANDROID_HOME/build-tools/33.0.2/zipalign"
+          test -f "$ANDROID_HOME/platforms/android-33/android.jar"
 
       - name: Generate Android debug keystore
         run: |
