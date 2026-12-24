@@ -36,6 +36,14 @@ var market_day := 1
 var customer_order: Dictionary = {}
 var order_time_left := 0.0
 var order_display_timer := 0.0
+var mission_day := 1
+var mission_type := "sales"
+var mission_progress := 0
+var mission_completed := false
+var player_xp := 0
+var player_level := 1
+var fulfilled_orders := 0
+var achievement_flags: Dictionary = {}
 var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
@@ -47,6 +55,7 @@ func _ready() -> void:
     _load_game()
     _initialize_branch_stocks()
     _initialize_market()
+    _refresh_daily_missions()
     _build_ui()
     queue_redraw()
 
@@ -185,6 +194,13 @@ func _build_ui() -> void:
     _build_branch_panel(root)
     _build_market_panel(root)
     _build_order_panel(root)
+    var missions_btn := Button.new()
+    missions_btn.text = _tr("المهام والإنجازات", "Missions & Achievements")
+    missions_btn.position = Vector2(312, 190)
+    missions_btn.custom_minimum_size = Vector2(170, 44)
+    missions_btn.pressed.connect(_open_missions_panel)
+    root.add_child(missions_btn)
+    _build_missions_panel(root)
     _make_controls(root)
     shop_panel = PanelContainer.new()
     shop_panel.position = Vector2(500, 85)
@@ -285,6 +301,7 @@ func _sell_product(key: String) -> void:
         customers_served += 1
         branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + sale_price
         _apply_competition_effect(key)
+        _record_mission_sale(sale_price)
         _record_invoice("SALE", key, 1, sale_price, sale_price)
         status_text = _tr("تم بيع وحدة من ", "Sold one ") + _product_name(key)
     branch_stock[active_branch] = stock.duplicate(true)
@@ -327,7 +344,7 @@ func _product_name(key: String) -> String:
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll, "competitor_prices": competitor_prices, "market_demand": market_demand, "market_day": market_day, "customer_order": customer_order, "order_time_left": order_time_left}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll, "competitor_prices": competitor_prices, "market_demand": market_demand, "market_day": market_day, "customer_order": customer_order, "order_time_left": order_time_left, "mission_day": mission_day, "mission_type": mission_type, "mission_progress": mission_progress, "mission_completed": mission_completed, "player_xp": player_xp, "player_level": player_level, "fulfilled_orders": fulfilled_orders, "achievement_flags": achievement_flags}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -367,6 +384,14 @@ func _load_game() -> void:
         market_day = int(parsed.get("market_day", 1))
         customer_order = parsed.get("customer_order", {})
         order_time_left = float(parsed.get("order_time_left", 0.0))
+        mission_day = int(parsed.get("mission_day", market_day))
+        mission_type = str(parsed.get("mission_type", "sales"))
+        mission_progress = int(parsed.get("mission_progress", 0))
+        mission_completed = bool(parsed.get("mission_completed", false))
+        player_xp = int(parsed.get("player_xp", 0))
+        player_level = int(parsed.get("player_level", 1))
+        fulfilled_orders = int(parsed.get("fulfilled_orders", 0))
+        achievement_flags = parsed.get("achievement_flags", {})
 
 
 func _build_business_office(root: Control) -> void:
@@ -605,6 +630,7 @@ func _create_sales_invoice() -> void:
         customers_served += 1
         branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + sale_price
         _apply_competition_effect(chosen)
+        _record_mission_sale(sale_price)
         _record_invoice("SALE", chosen, 1, sale_price, sale_price)
         branch_stock[active_branch] = stock.duplicate(true)
         status_text = _tr("تم إصدار فاتورة بيع للمنتج: ", "Sales invoice created for: ") + _product_name(chosen)
@@ -741,6 +767,7 @@ func _unlock_branch(branch: String, cost: int) -> void:
     else:
         coins -= cost
         unlocked_branches.append(branch)
+        _check_achievements()
         branch_stock[branch] = _default_stock_for_branch(branch)
         status_text = _tr("تم افتتاح فرع جديد: ", "New branch opened: ") + branch
     _refresh_branch_panel()
@@ -812,6 +839,7 @@ func _apply_competition_effect(key: String) -> void:
 
 func _advance_market_day() -> void:
     market_day += 1
+    _refresh_daily_missions()
     for key in prices.keys():
         competitor_prices[key] = maxi(1, int(int(competitor_prices.get(key, prices[key])) * randf_range(0.94, 1.07)))
         market_demand[key] = clampi(int(market_demand.get(key, 70)) + randi_range(-12, 12), 20, 100)
@@ -968,6 +996,9 @@ func _fulfill_customer_order() -> void:
             branch_cogs[active_branch] = int(branch_cogs.get(active_branch, 0)) + int(costs.get(product, 0)) * quantity
             customers_served += 1
             customer_satisfaction = mini(100, customer_satisfaction + 5)
+            fulfilled_orders += 1
+            _record_mission_order(reward)
+            _check_achievements()
             for i in range(quantity):
                 _record_invoice("SALE", product, 1, int(round(float(reward) / quantity)), int(round(float(reward) / quantity)))
             customer_order.clear()
@@ -999,3 +1030,133 @@ func _refresh_order_panel() -> void:
             "الفرع: %s\\nالمنتج: %s\\nالكمية المطلوبة: %d\\nالمكافأة: %d\\nالوقت المتبقي: %d ثانية",
             "Branch: %s\\nProduct: %s\\nQuantity: %d\\nReward: %d\\nTime left: %d sec"
         ) % [str(customer_order.get("branch", "")), _product_name(product), quantity, reward, seconds]
+
+
+func _refresh_daily_missions() -> void:
+    if mission_day == market_day and mission_type != "":
+        return
+    mission_day = market_day
+    mission_progress = 0
+    mission_completed = false
+    var missions := ["sales", "customers", "orders"]
+    mission_type = missions[(market_day - 1) % missions.size()]
+    _refresh_missions_panel()
+
+func _mission_target() -> int:
+    match mission_type:
+        "sales":
+            return 5
+        "customers":
+            return 3
+        "orders":
+            return 1
+    return 1
+
+func _mission_description() -> String:
+    match mission_type:
+        "sales":
+            return _tr("بيعي 5 منتجات اليوم", "Sell 5 products today")
+        "customers":
+            return _tr("اخدمي 3 عملاء اليوم", "Serve 3 customers today")
+        "orders":
+            return _tr("نفذي طلب عميل واحد اليوم", "Fulfill 1 customer order today")
+    return ""
+
+func _record_mission_sale(amount: int) -> void:
+    if not mission_completed and mission_type in ["sales", "customers"]:
+        mission_progress += 1
+    _check_daily_mission()
+    _check_achievements()
+
+func _record_mission_order(amount: int) -> void:
+    if not mission_completed and mission_type == "orders":
+        mission_progress += 1
+    _check_daily_mission()
+    _check_achievements()
+
+func _check_daily_mission() -> void:
+    if mission_completed or mission_progress < _mission_target():
+        _refresh_missions_panel()
+        return
+    mission_completed = true
+    coins += 300
+    player_xp += 50
+    status_text = _tr("اكتملت المهمة اليومية! +300 رصيد و+50 خبرة.", "Daily mission completed! +300 cash and +50 XP.")
+    _apply_level_progress()
+    _refresh_ui()
+    _refresh_missions_panel()
+    _save_game()
+
+func _apply_level_progress() -> void:
+    while player_xp >= player_level * 100:
+        player_xp -= player_level * 100
+        player_level += 1
+        status_text = _tr("ترقية! وصلت للمستوى ", "Level up! You reached level ") + str(player_level)
+
+func _check_achievements() -> void:
+    var checks := {
+        "first_sale": sales_total > 0,
+        "customers_10": customers_served >= 10,
+        "first_order": fulfilled_orders >= 1,
+        "branches_3": unlocked_branches.size() >= 3,
+        "orders_5": fulfilled_orders >= 5
+    }
+    var rewards := {"first_sale": 100, "customers_10": 250, "first_order": 200, "branches_3": 500, "orders_5": 500}
+    for key in checks.keys():
+        if bool(checks[key]) and not bool(achievement_flags.get(key, false)):
+            achievement_flags[key] = true
+            coins += int(rewards[key])
+            player_xp += 25
+    _apply_level_progress()
+    _refresh_missions_panel()
+
+func _build_missions_panel(root: Control) -> void:
+    var panel := PanelContainer.new()
+    panel.name = "MissionsPanel"
+    panel.position = Vector2(500, 85)
+    panel.custom_minimum_size = Vector2(430, 430)
+    panel.visible = false
+    root.add_child(panel)
+    var box := VBoxContainer.new()
+    panel.add_child(box)
+    var title := Label.new()
+    title.text = _tr("المهام والإنجازات", "Missions & Achievements")
+    title.add_theme_font_size_override("font_size", 21)
+    box.add_child(title)
+    var info := Label.new()
+    info.name = "MissionInfo"
+    info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    box.add_child(info)
+    var achievements := Label.new()
+    achievements.name = "AchievementInfo"
+    achievements.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    box.add_child(achievements)
+    var close := Button.new()
+    close.text = _tr("إغلاق", "Close")
+    close.pressed.connect(func(): panel.visible = false)
+    box.add_child(close)
+    _refresh_missions_panel()
+
+func _open_missions_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/MissionsPanel")
+    if panel:
+        panel.visible = true
+    _refresh_missions_panel()
+
+func _refresh_missions_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/MissionsPanel")
+    if not panel:
+        return
+    var info := panel.find_child("MissionInfo", true, false) as Label
+    var achievements := panel.find_child("AchievementInfo", true, false) as Label
+    if info:
+        var state := _tr("مكتملة", "Completed") if mission_completed else "%d / %d" % [mission_progress, _mission_target()]
+        info.text = _tr("اليوم %d\nالمهمة: %s\nالتقدم: %s\nالمكافأة: 300 رصيد + 50 XP\nالمستوى: %d | الخبرة: %d/%d",
+            "Day %d\nMission: %s\nProgress: %s\nReward: 300 cash + 50 XP\nLevel: %d | XP: %d/%d") % [market_day, _mission_description(), state, player_level, player_xp, player_level * 100]
+    if achievements:
+        var names := {"first_sale": _tr("أول عملية بيع", "First Sale"), "customers_10": _tr("خدمة 10 عملاء", "Serve 10 Customers"), "first_order": _tr("أول طلب مكتمل", "First Order Fulfilled"), "branches_3": _tr("امتلاك 3 فروع", "Own 3 Branches"), "orders_5": _tr("إكمال 5 طلبات", "Fulfill 5 Orders")}
+        var lines := [_tr("الإنجازات:", "Achievements:")]
+        for key in names.keys():
+            var mark := "✓ " if bool(achievement_flags.get(key, false)) else "○ "
+            lines.append(mark + str(names[key]))
+        achievements.text = "\n".join(lines)
