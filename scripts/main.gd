@@ -487,6 +487,7 @@ func _serve_customer() -> void:
         customers_served += 1
         branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + sale_price
         _apply_competition_effect(key)
+        _record_mission_sale(sale_price)
         _record_invoice("SALE", key, 1, sale_price, sale_price)
         status_text = _tr("تمت خدمة عميل وبيع ", "Customer served; sold ") + _product_name(key)
     branch_stock[active_branch] = stock.duplicate(true)
