@@ -18,6 +18,9 @@ var staff_count := 0
 var customers_served := 0
 var payroll_expense := 0
 var supplier_spend := 0
+var cost_of_goods_sold := 0
+var invoice_history: Array = []
+var invoice_sequence := 1
 var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
@@ -142,6 +145,7 @@ func _build_ui() -> void:
     office_btn.pressed.connect(_open_business_office)
     root.add_child(office_btn)
     _build_business_office(root)
+    _build_finance_panel(root)
     _make_controls(root)
     shop_panel = PanelContainer.new()
     shop_panel.position = Vector2(500, 85)
@@ -216,6 +220,8 @@ func _buy_product(key: String) -> void:
     else:
         coins -= total
         stock[key] += amount
+        supplier_spend += total
+        _record_invoice("PURCHASE", key, amount, costs[key], total)
         status_text = _tr("اشتريت 5 وحدات من ", "Bought 5 units of ") + _product_name(key)
     _refresh_ui()
     _refresh_products()
@@ -228,6 +234,9 @@ func _sell_product(key: String) -> void:
         stock[key] -= 1
         coins += prices[key]
         sales_total += prices[key]
+        cost_of_goods_sold += costs[key]
+        customers_served += 1
+        _record_invoice("SALE", key, 1, prices[key], prices[key])
         status_text = _tr("تم بيع وحدة من ", "Sold one ") + _product_name(key)
     _refresh_ui()
     _refresh_products()
@@ -235,7 +244,7 @@ func _sell_product(key: String) -> void:
 
 func _refresh_ui() -> void:
     if hud_label:
-        hud_label.text = "%s: %d     %s: %d" % [_tr("الرصيد","Cash"), coins, sales_total]
+        hud_label.text = "%s: %d     %s: %d" % [_tr("الرصيد","Cash"), coins, _tr("المبيعات","Sales"), sales_total]
     if status_label:
         status_label.text = _tr("الحالة: ", "Status: ") + status_text
 
@@ -258,7 +267,7 @@ func _product_name(key: String) -> String:
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -282,6 +291,9 @@ func _load_game() -> void:
         customers_served = int(parsed.get("customers_served", 0))
         payroll_expense = int(parsed.get("payroll_expense", 0))
         supplier_spend = int(parsed.get("supplier_spend", 0))
+        cost_of_goods_sold = int(parsed.get("cost_of_goods_sold", 0))
+        invoice_history = parsed.get("invoice_history", [])
+        invoice_sequence = int(parsed.get("invoice_sequence", 1))
 
 
 func _build_business_office(root: Control) -> void:
@@ -350,6 +362,7 @@ func _place_supplier_order() -> void:
         supplier_spend += total
         for key in stock.keys():
             stock[key] += 10
+            _record_invoice("PURCHASE", key, 10, costs[key], int(costs[key]) * 10)
         status_text = _tr("تم استلام طلب المورد وإضافة 10 وحدات من كل منتج.", "Supplier order received: 10 units added per product.")
     _refresh_ui()
     _refresh_products()
@@ -368,11 +381,14 @@ func _serve_customer() -> void:
         stock[key] -= 1
         coins += int(prices[key])
         sales_total += int(prices[key])
+        cost_of_goods_sold += int(costs[key])
         customers_served += 1
+        _record_invoice("SALE", key, 1, prices[key], prices[key])
         status_text = _tr("تمت خدمة عميل وبيع ", "Customer served; sold ") + _product_name(key)
     _refresh_ui()
     _refresh_products()
     _refresh_office_report()
+    _refresh_finance_report()
     _save_game()
 
 func _hire_employee() -> void:
@@ -399,3 +415,132 @@ func _payroll() -> void:
     _refresh_ui()
     _refresh_office_report()
     _save_game()
+
+
+func _build_finance_panel(root: Control) -> void:
+    var finance_btn := Button.new()
+    finance_btn.text = _tr("الفواتير والتقارير", "Invoices & Reports")
+    finance_btn.position = Vector2(12, 195)
+    finance_btn.custom_minimum_size = Vector2(210, 44)
+    finance_btn.pressed.connect(_open_finance_panel)
+    root.add_child(finance_btn)
+    var panel := PanelContainer.new()
+    panel.name = "FinancePanel"
+    panel.position = Vector2(500, 85)
+    panel.custom_minimum_size = Vector2(430, 430)
+    panel.visible = false
+    root.add_child(panel)
+    var box := VBoxContainer.new()
+    panel.add_child(box)
+    var title := Label.new()
+    title.text = _tr("الفواتير والتقارير المالية", "Invoices & Financial Reports")
+    title.add_theme_font_size_override("font_size", 21)
+    box.add_child(title)
+    var purchase_btn := Button.new()
+    purchase_btn.text = _tr("إنشاء فاتورة شراء (+5 من كل منتج)", "Create purchase invoice (+5 each product)")
+    purchase_btn.pressed.connect(_create_purchase_invoice)
+    box.add_child(purchase_btn)
+    var sale_btn := Button.new()
+    sale_btn.text = _tr("إنشاء فاتورة بيع (أول منتج متاح)", "Create sales invoice (first available product)")
+    sale_btn.pressed.connect(_create_sales_invoice)
+    box.add_child(sale_btn)
+    var report := Label.new()
+    report.name = "FinanceReport"
+    report.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    box.add_child(report)
+    var history := Label.new()
+    history.name = "InvoiceHistory"
+    history.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    box.add_child(history)
+    var close := Button.new()
+    close.text = _tr("إغلاق", "Close")
+    close.pressed.connect(func(): panel.visible = false)
+    box.add_child(close)
+    _refresh_finance_report()
+
+func _open_finance_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/FinancePanel")
+    if panel:
+        panel.visible = true
+    _refresh_finance_report()
+
+func _record_invoice(kind: String, product: String, quantity: int, unit_price: int, total: int) -> void:
+    var invoice := {
+        "number": invoice_sequence,
+        "type": kind,
+        "product": product,
+        "quantity": quantity,
+        "unit_price": unit_price,
+        "total": total,
+        "date": Time.get_datetime_string_from_system()
+    }
+    invoice_history.append(invoice)
+    if invoice_history.size() > 30:
+        invoice_history.pop_front()
+    invoice_sequence += 1
+    _refresh_finance_report()
+
+func _create_purchase_invoice() -> void:
+    var total := 0
+    for key in stock.keys():
+        total += int(costs[key]) * 5
+    if coins < total:
+        status_text = _tr("الرصيد لا يكفي لإصدار فاتورة الشراء.", "Not enough cash for purchase invoice.")
+    else:
+        coins -= total
+        supplier_spend += total
+        for key in stock.keys():
+            stock[key] += 5
+            _record_invoice("PURCHASE", key, 5, costs[key], int(costs[key]) * 5)
+        status_text = _tr("تم إصدار فاتورة شراء وإضافة البضاعة للمخزون.", "Purchase invoice created and stock received.")
+    _refresh_ui()
+    _refresh_products()
+    _refresh_office_report()
+    _refresh_finance_report()
+    _save_game()
+
+func _create_sales_invoice() -> void:
+    var chosen := ""
+    for key in stock.keys():
+        if int(stock[key]) > 0:
+            chosen = key
+            break
+    if chosen == "":
+        status_text = _tr("لا يمكن إصدار فاتورة بيع: المخزون فارغ.", "Cannot create sales invoice: stock is empty.")
+    else:
+        stock[chosen] -= 1
+        coins += int(prices[chosen])
+        sales_total += int(prices[chosen])
+        cost_of_goods_sold += int(costs[chosen])
+        customers_served += 1
+        _record_invoice("SALE", chosen, 1, prices[chosen], prices[chosen])
+        status_text = _tr("تم إصدار فاتورة بيع للمنتج: ", "Sales invoice created for: ") + _product_name(chosen)
+    _refresh_ui()
+    _refresh_products()
+    _refresh_office_report()
+    _refresh_finance_report()
+    _save_game()
+
+func _refresh_finance_report() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/FinancePanel")
+    if not panel:
+        return
+    var report := panel.find_child("FinanceReport", true, false) as Label
+    var history := panel.find_child("InvoiceHistory", true, false) as Label
+    if report:
+        var profit := sales_total - cost_of_goods_sold - payroll_expense
+        var low_items: Array[String] = []
+        for key in stock.keys():
+            if int(stock[key]) <= 3:
+                low_items.append(_product_name(key))
+        var low_text := ", ".join(low_items) if not low_items.is_empty() else _tr("لا يوجد", "None")
+        report.text = _tr(
+            "الرصيد: %d\nالمبيعات: %d\nمشتريات الموردين: %d\nتكلفة البضاعة المباعة: %d\nالرواتب: %d\nالربح التقديري: %d\nتنبيه مخزون منخفض: %s",
+            "Cash: %d\nSales: %d\nSupplier purchases: %d\nCost of goods sold: %d\nPayroll: %d\nEstimated profit: %d\nLow stock alert: %s"
+        ) % [coins, sales_total, supplier_spend, cost_of_goods_sold, payroll_expense, profit, low_text]
+    if history:
+        var lines: Array[String] = []
+        for invoice in invoice_history.slice(max(0, invoice_history.size() - 5)):
+            var kind := _tr("شراء", "BUY") if invoice.get("type", "") == "PURCHASE" else _tr("بيع", "SELL")
+            lines.append("#%d %s | %s x%d | %d" % [invoice.get("number", 0), kind, _product_name(str(invoice.get("product", "Water"))), invoice.get("quantity", 0), invoice.get("total", 0)])
+        history.text = _tr("آخر الفواتير:\n", "Recent invoices:\n") + ("\n".join(lines) if not lines.is_empty() else _tr("لا توجد فواتير بعد.", "No invoices yet."))
