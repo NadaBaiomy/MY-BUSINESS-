@@ -35,6 +35,7 @@ var market_timer := 0.0
 var market_day := 1
 var customer_order: Dictionary = {}
 var order_time_left := 0.0
+var order_display_timer := 0.0
 var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
@@ -52,6 +53,10 @@ func _ready() -> void:
 func _process(delta: float) -> void:
     if not customer_order.is_empty():
         order_time_left -= delta
+        order_display_timer += delta
+        if order_display_timer >= 1.0:
+            order_display_timer = 0.0
+            _refresh_order_panel()
         if order_time_left <= 0.0:
             customer_order.clear()
             order_time_left = 0.0
