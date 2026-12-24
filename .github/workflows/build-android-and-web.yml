@@ -1,0 +1,79 @@
+name: Build Android APK and publish iPhone Web version
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: my-business-release
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Export Android APK and Web PWA
+    runs-on: ubuntu-22.04
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Prepare Godot export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/
+          mkdir -p ~/.config/
+          mv /root/.config/godot ~/.config/godot
+          mv /root/.local/share/godot/export_templates/4.3.stable ~/.local/share/godot/export_templates/4.3.stable
+
+      - name: Check project and import assets
+        run: |
+          godot --version
+          godot --headless --path . --editor --quit
+
+      - name: Build Android APK
+        run: |
+          mkdir -p build/android
+          godot --headless --path . --export-debug "Android" build/android/MY_BUSINESS.apk
+
+      - name: Build Web version for iPhone and browsers
+        run: |
+          mkdir -p build/web
+          godot --headless --path . --export-release "Web" build/web/index.html
+          test -f build/web/index.html
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MY_BUSINESS-Android-APK
+          path: build/android/MY_BUSINESS.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload web build for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy-web:
+    name: Publish web game
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Deploy web game
+        id: deployment
+        uses: actions/deploy-pages@v4
