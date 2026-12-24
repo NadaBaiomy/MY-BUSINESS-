@@ -112,3 +112,13 @@
 2. انتظر تحميل اللعبة بالكامل أول مرة.
 3. من زر المشاركة في Safari اختر **Add to Home Screen** لإضافة أيقونة على الشاشة الرئيسية.
 4. يمكن فتحها من الأيقونة كنسخة ويب مستقلة؛ هذا ليس تطبيق iOS أصليًا من App Store.
+
+
+### إعداد GitHub Pages لأول مرة
+إذا لم يبدأ النشر تلقائيًا أو ظهر أن Pages غير مفعّل:
+1. افتح **Settings** داخل المستودع.
+2. ادخل **Pages**.
+3. من **Build and deployment** اجعل **Source = GitHub Actions**.
+4. افتح **Actions** وفعّل workflows إذا ظهر زر **Enable workflows**.
+5. اختر **Build Android APK and publish iPhone Web version** ثم **Run workflow** على فرع `main`.
+6. انتظر نجاح مرحلتي Export Android/Web وPublish web game.
