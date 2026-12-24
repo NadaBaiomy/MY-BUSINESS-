@@ -14,6 +14,11 @@ var costs := {"Water": 5, "Juice": 10, "Chips": 8, "Milk": 15}
 var sales_total := 0
 var language := "en"
 var status_text := "Welcome! Visit the grocery store."
+var staff_count := 0
+var customers_served := 0
+var payroll_expense := 0
+var supplier_spend := 0
+var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
 var status_label: Label
@@ -130,6 +135,13 @@ func _build_ui() -> void:
     save_btn.custom_minimum_size = Vector2(100, 48)
     save_btn.pressed.connect(_save_game)
     root.add_child(save_btn)
+    var office_btn := Button.new()
+    office_btn.text = _tr("إدارة النشاط", "Business Office")
+    office_btn.position = Vector2(312, 135)
+    office_btn.custom_minimum_size = Vector2(170, 48)
+    office_btn.pressed.connect(_open_business_office)
+    root.add_child(office_btn)
+    _build_business_office(root)
     _make_controls(root)
     shop_panel = PanelContainer.new()
     shop_panel.position = Vector2(500, 85)
@@ -223,7 +235,7 @@ func _sell_product(key: String) -> void:
 
 func _refresh_ui() -> void:
     if hud_label:
-        hud_label.text = "%s: %d     %s: %d" % [_tr("الرصيد","Cash"), coins, _tr("المبيعات","Sales"), sales_total]
+        hud_label.text = "%s: %d     %s: %d" % [_tr("الرصيد","Cash"), coins, sales_total]
     if status_label:
         status_label.text = _tr("الحالة: ", "Status: ") + status_text
 
@@ -246,7 +258,7 @@ func _product_name(key: String) -> String:
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -266,3 +278,124 @@ func _load_game() -> void:
         sales_total = int(parsed.get("sales_total", 0))
         player_pos = Vector2(float(parsed.get("player_x", 0)), float(parsed.get("player_y", 0)))
         language = str(parsed.get("language", "en"))
+        staff_count = int(parsed.get("staff_count", 0))
+        customers_served = int(parsed.get("customers_served", 0))
+        payroll_expense = int(parsed.get("payroll_expense", 0))
+        supplier_spend = int(parsed.get("supplier_spend", 0))
+
+
+func _build_business_office(root: Control) -> void:
+    business_panel = PanelContainer.new()
+    business_panel.position = Vector2(500, 85)
+    business_panel.custom_minimum_size = Vector2(430, 430)
+    business_panel.visible = false
+    root.add_child(business_panel)
+    var box := VBoxContainer.new()
+    business_panel.add_child(box)
+    var heading := Label.new()
+    heading.text = _tr("مكتب إدارة النشاط التجاري", "Business Management Office")
+    heading.add_theme_font_size_override("font_size", 22)
+    box.add_child(heading)
+    var help := Label.new()
+    help.text = _tr("من هنا تدير الموردين والعملاء والموظفين.", "Manage suppliers, customers and employees here.")
+    box.add_child(help)
+    var supplier_btn := Button.new()
+    supplier_btn.text = _tr("طلب بضاعة من المورد (+10 من كل منتج)", "Order stock (+10 of each product)")
+    supplier_btn.pressed.connect(_place_supplier_order)
+    box.add_child(supplier_btn)
+    var customer_btn := Button.new()
+    customer_btn.text = _tr("استقبال عميل وبيع منتج", "Serve one customer")
+    customer_btn.pressed.connect(_serve_customer)
+    box.add_child(customer_btn)
+    var hire_btn := Button.new()
+    hire_btn.text = _tr("تعيين موظف (500)", "Hire employee (500)")
+    hire_btn.pressed.connect(_hire_employee)
+    box.add_child(hire_btn)
+    var payroll_btn := Button.new()
+    payroll_btn.text = _tr("صرف رواتب الموظفين (200 لكل موظف)", "Pay salaries (200 each)")
+    payroll_btn.pressed.connect(_payroll)
+    box.add_child(payroll_btn)
+    var report := Label.new()
+    report.name = "OfficeReport"
+    report.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    box.add_child(report)
+    var close := Button.new()
+    close.text = _tr("إغلاق", "Close")
+    close.pressed.connect(func(): business_panel.visible = false)
+    box.add_child(close)
+    _refresh_office_report()
+
+func _open_business_office() -> void:
+    business_panel.visible = true
+    _refresh_office_report()
+
+func _refresh_office_report() -> void:
+    if not is_instance_valid(business_panel):
+        return
+    var report := business_panel.find_child("OfficeReport", true, false) as Label
+    if report:
+        report.text = _tr(
+            "الموظفون: %d\nالعملاء المخدومون: %d\nإجمالي الرواتب: %d\nمشتريات الموردين: %d",
+            "Employees: %d\nCustomers served: %d\nPayroll paid: %d\nSupplier purchases: %d"
+        ) % [staff_count, customers_served, payroll_expense, supplier_spend]
+
+func _place_supplier_order() -> void:
+    var total := 0
+    for key in stock.keys():
+        total += int(costs[key]) * 10
+    if coins < total:
+        status_text = _tr("الرصيد لا يكفي لطلب المورد.", "Not enough cash for this supplier order.")
+    else:
+        coins -= total
+        supplier_spend += total
+        for key in stock.keys():
+            stock[key] += 10
+        status_text = _tr("تم استلام طلب المورد وإضافة 10 وحدات من كل منتج.", "Supplier order received: 10 units added per product.")
+    _refresh_ui()
+    _refresh_products()
+    _refresh_office_report()
+    _save_game()
+
+func _serve_customer() -> void:
+    var available: Array = []
+    for key in stock.keys():
+        if int(stock[key]) > 0:
+            available.append(key)
+    if available.is_empty():
+        status_text = _tr("لا يوجد مخزون متاح لخدمة العميل.", "No stock available to serve this customer.")
+    else:
+        var key: String = available[0]
+        stock[key] -= 1
+        coins += int(prices[key])
+        sales_total += int(prices[key])
+        customers_served += 1
+        status_text = _tr("تمت خدمة عميل وبيع ", "Customer served; sold ") + _product_name(key)
+    _refresh_ui()
+    _refresh_products()
+    _refresh_office_report()
+    _save_game()
+
+func _hire_employee() -> void:
+    if coins < 500:
+        status_text = _tr("الرصيد لا يكفي لتعيين موظف.", "Not enough cash to hire an employee.")
+    else:
+        coins -= 500
+        staff_count += 1
+        status_text = _tr("تم تعيين موظف جديد.", "A new employee was hired.")
+    _refresh_ui()
+    _refresh_office_report()
+    _save_game()
+
+func _payroll() -> void:
+    var total := staff_count * 200
+    if staff_count == 0:
+        status_text = _tr("لا يوجد موظفون لصرف رواتبهم.", "There are no employees to pay.")
+    elif coins < total:
+        status_text = _tr("الرصيد لا يكفي لصرف الرواتب.", "Not enough cash to pay salaries.")
+    else:
+        coins -= total
+        payroll_expense += total
+        status_text = _tr("تم صرف رواتب الموظفين.", "Employee salaries paid.")
+    _refresh_ui()
+    _refresh_office_report()
+    _save_game()
