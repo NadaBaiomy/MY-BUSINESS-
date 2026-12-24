@@ -27,6 +27,8 @@ var branch_revenue := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, 
 var customer_satisfaction := 50
 var branch_stock := {}
 var branch_staff := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
+var branch_cogs := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
+var branch_payroll := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
 var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
@@ -249,6 +251,7 @@ func _sell_product(key: String) -> void:
         coins += prices[key]
         sales_total += prices[key]
         cost_of_goods_sold += costs[key]
+        branch_cogs[active_branch] = int(branch_cogs.get(active_branch, 0)) + int(costs[key])
         customers_served += 1
         branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[key])
         customer_satisfaction = mini(100, customer_satisfaction + 1)
@@ -292,7 +295,7 @@ func _product_name(key: String) -> String:
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -325,6 +328,8 @@ func _load_game() -> void:
         customer_satisfaction = int(parsed.get("customer_satisfaction", 50))
         branch_stock = parsed.get("branch_stock", {})
         branch_staff = parsed.get("branch_staff", branch_staff)
+        branch_cogs = parsed.get("branch_cogs", branch_cogs)
+        branch_payroll = parsed.get("branch_payroll", branch_payroll)
 
 
 func _build_business_office(root: Control) -> void:
@@ -415,6 +420,7 @@ func _serve_customer() -> void:
         coins += int(prices[key])
         sales_total += int(prices[key])
         cost_of_goods_sold += int(costs[key])
+        branch_cogs[active_branch] = int(branch_cogs.get(active_branch, 0)) + int(costs[key])
         customers_served += 1
         branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[key])
         customer_satisfaction = mini(100, customer_satisfaction + 1)
@@ -450,6 +456,7 @@ func _payroll() -> void:
     else:
         coins -= total
         payroll_expense += total
+        branch_payroll[active_branch] = int(branch_payroll.get(active_branch, 0)) + total
         status_text = _tr("تم صرف رواتب الموظفين.", "Employee salaries paid.")
     _refresh_ui()
     _refresh_office_report()
@@ -553,6 +560,7 @@ func _create_sales_invoice() -> void:
         coins += int(prices[chosen])
         sales_total += int(prices[chosen])
         cost_of_goods_sold += int(costs[chosen])
+        branch_cogs[active_branch] = int(branch_cogs.get(active_branch, 0)) + int(costs[chosen])
         customers_served += 1
         branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[chosen])
         customer_satisfaction = mini(100, customer_satisfaction + 1)
@@ -656,7 +664,8 @@ func _refresh_branch_panel() -> void:
         var info := Label.new()
         var is_open: bool = unlocked_branches.has(branch)
         var cost := int(branch_costs.get(branch, 0))
-        info.text = "%s | %s: %d" % [branch_names[branch], _tr("الإيراد","Revenue"), int(branch_revenue.get(branch, 0))]
+        var branch_profit := int(branch_revenue.get(branch, 0)) - int(branch_cogs.get(branch, 0)) - int(branch_payroll.get(branch, 0))
+        info.text = "%s | %s: %d | %s: %d" % [branch_names[branch], _tr("الإيراد","Revenue"), int(branch_revenue.get(branch, 0)), _tr("الربح","Profit"), branch_profit]
         info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
         row.add_child(info)
         var action := Button.new()
