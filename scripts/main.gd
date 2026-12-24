@@ -9,8 +9,8 @@ var player_pos := Vector2(0, 0)
 var move_dir := Vector2.ZERO
 var coins := 5000
 var stock := {"Water": 10, "Juice": 8, "Chips": 8, "Milk": 5}
-var prices := {"Water": 8, "Juice": 15, "Chips": 12, "Milk": 22}
-var costs := {"Water": 5, "Juice": 10, "Chips": 8, "Milk": 15}
+var prices := {"Water": 8, "Juice": 15, "Chips": 12, "Milk": 22, "Coffee": 30, "Sandwich": 45, "Cake": 38, "Shirt": 130, "Shoes": 190, "Phone": 1250, "Headphones": 230}
+var costs := {"Water": 5, "Juice": 10, "Chips": 8, "Milk": 15, "Coffee": 18, "Sandwich": 25, "Cake": 20, "Shirt": 80, "Shoes": 120, "Phone": 900, "Headphones": 150}
 var sales_total := 0
 var language := "en"
 var status_text := "Welcome! Visit the grocery store."
@@ -25,6 +25,8 @@ var active_branch := "Grocery"
 var unlocked_branches: Array = ["Grocery"]
 var branch_revenue := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
 var customer_satisfaction := 50
+var branch_stock := {}
+var branch_staff := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
 var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
@@ -34,6 +36,7 @@ var product_box: VBoxContainer
 
 func _ready() -> void:
     _load_game()
+    _initialize_branch_stocks()
     _build_ui()
     queue_redraw()
 
@@ -228,8 +231,10 @@ func _buy_product(key: String) -> void:
         supplier_spend += total
         _record_invoice("PURCHASE", key, amount, costs[key], total)
         status_text = _tr("اشتريت 5 وحدات من ", "Bought 5 units of ") + _product_name(key)
+    branch_stock[active_branch] = stock.duplicate(true)
     _refresh_ui()
     _refresh_products()
+    _refresh_finance_report()
     _save_game()
 
 func _sell_product(key: String) -> void:
@@ -245,8 +250,10 @@ func _sell_product(key: String) -> void:
         customer_satisfaction = mini(100, customer_satisfaction + 1)
         _record_invoice("SALE", key, 1, prices[key], prices[key])
         status_text = _tr("تم بيع وحدة من ", "Sold one ") + _product_name(key)
+    branch_stock[active_branch] = stock.duplicate(true)
     _refresh_ui()
     _refresh_products()
+    _refresh_finance_report()
     _save_game()
 
 func _refresh_ui() -> void:
@@ -269,12 +276,19 @@ func _product_name(key: String) -> String:
         "Water": _tr("مياه","Water"),
         "Juice": _tr("عصير","Juice"),
         "Chips": _tr("شيبسي","Chips"),
-        "Milk": _tr("لبن","Milk")
+        "Milk": _tr("لبن","Milk"),
+        "Coffee": _tr("قهوة","Coffee"),
+        "Sandwich": _tr("ساندوتش","Sandwich"),
+        "Cake": _tr("كيك","Cake"),
+        "Shirt": _tr("قميص","Shirt"),
+        "Shoes": _tr("حذاء","Shoes"),
+        "Phone": _tr("هاتف","Phone"),
+        "Headphones": _tr("سماعة","Headphones")
     }
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -305,6 +319,8 @@ func _load_game() -> void:
         unlocked_branches = parsed.get("unlocked_branches", ["Grocery"])
         branch_revenue = parsed.get("branch_revenue", branch_revenue)
         customer_satisfaction = int(parsed.get("customer_satisfaction", 50))
+        branch_stock = parsed.get("branch_stock", {})
+        branch_staff = parsed.get("branch_staff", branch_staff)
 
 
 func _build_business_office(root: Control) -> void:
@@ -358,7 +374,7 @@ func _refresh_office_report() -> void:
     var report := business_panel.find_child("OfficeReport", true, false) as Label
     if report:
         report.text = _tr(
-            "الموظفون: %d\nالعملاء المخدومون: %d\nإجمالي الرواتب: %d\nمشتريات الموردين: %d",
+            "موظفو الفرع الحالي: %d | إجمالي الموظفين: %d\nالعملاء المخدومون: %d\nإجمالي الرواتب: %d\nمشتريات الموردين: %d",
             "Employees: %d\nCustomers served: %d\nPayroll paid: %d\nSupplier purchases: %d"
         ) % [staff_count, customers_served, payroll_expense, supplier_spend]
 
@@ -375,9 +391,11 @@ func _place_supplier_order() -> void:
             stock[key] += 10
             _record_invoice("PURCHASE", key, 10, costs[key], int(costs[key]) * 10)
         status_text = _tr("تم استلام طلب المورد وإضافة 10 وحدات من كل منتج.", "Supplier order received: 10 units added per product.")
+    branch_stock[active_branch] = stock.duplicate(true)
     _refresh_ui()
     _refresh_products()
     _refresh_office_report()
+    _refresh_finance_report()
     _save_game()
 
 func _serve_customer() -> void:
@@ -398,6 +416,7 @@ func _serve_customer() -> void:
         customer_satisfaction = mini(100, customer_satisfaction + 1)
         _record_invoice("SALE", key, 1, prices[key], prices[key])
         status_text = _tr("تمت خدمة عميل وبيع ", "Customer served; sold ") + _product_name(key)
+    branch_stock[active_branch] = stock.duplicate(true)
     _refresh_ui()
     _refresh_products()
     _refresh_office_report()
@@ -410,20 +429,23 @@ func _hire_employee() -> void:
     else:
         coins -= 500
         staff_count += 1
+        branch_staff[active_branch] = int(branch_staff.get(active_branch, 0)) + 1
         status_text = _tr("تم تعيين موظف جديد.", "A new employee was hired.")
     _refresh_ui()
     _refresh_office_report()
     _save_game()
 
 func _payroll() -> void:
-    var total := staff_count * 200
-    if staff_count == 0:
+    var active_staff := int(branch_staff.get(active_branch, 0))
+    var total := active_staff * 200
+    if active_staff == 0:
         status_text = _tr("لا يوجد موظفون لصرف رواتبهم.", "There are no employees to pay.")
     elif coins < total:
         status_text = _tr("الرصيد لا يكفي لصرف الرواتب.", "Not enough cash to pay salaries.")
     else:
         coins -= total
         payroll_expense += total
+        staff_count = maxi(0, staff_count)
         status_text = _tr("تم صرف رواتب الموظفين.", "Employee salaries paid.")
     _refresh_ui()
     _refresh_office_report()
@@ -530,6 +552,7 @@ func _create_sales_invoice() -> void:
         customer_satisfaction = mini(100, customer_satisfaction + 1)
         _record_invoice("SALE", chosen, 1, prices[chosen], prices[chosen])
         status_text = _tr("تم إصدار فاتورة بيع للمنتج: ", "Sales invoice created for: ") + _product_name(chosen)
+    branch_stock[active_branch] = stock.duplicate(true)
     _refresh_ui()
     _refresh_products()
     _refresh_office_report()
@@ -644,7 +667,10 @@ func _refresh_branch_panel() -> void:
 func _select_branch(branch: String) -> void:
     if not unlocked_branches.has(branch):
         return
+    _switch_branch_inventory(branch)
     active_branch = branch
+    _refresh_products()
+    _refresh_office_report()
     status_text = _tr("تم اختيار الفرع: ", "Active branch: ") + branch
     _refresh_branch_panel()
     _refresh_ui()
@@ -658,7 +684,37 @@ func _unlock_branch(branch: String, cost: int) -> void:
     else:
         coins -= cost
         unlocked_branches.append(branch)
+        branch_stock[branch] = _default_stock_for_branch(branch)
         status_text = _tr("تم افتتاح فرع جديد: ", "New branch opened: ") + branch
     _refresh_branch_panel()
     _refresh_ui()
     _save_game()
+
+
+func _default_stock_for_branch(branch: String) -> Dictionary:
+    match branch:
+        "Grocery":
+            return {"Water": 10, "Juice": 8, "Chips": 8, "Milk": 5}
+        "Cafe":
+            return {"Coffee": 12, "Cake": 8, "Sandwich": 6}
+        "Restaurant":
+            return {"Sandwich": 12, "Cake": 8, "Juice": 10}
+        "Clothing":
+            return {"Shirt": 10, "Shoes": 6}
+        "Electronics":
+            return {"Phone": 3, "Headphones": 8}
+    return {}
+
+func _initialize_branch_stocks() -> void:
+    for branch in ["Grocery", "Cafe", "Restaurant", "Clothing", "Electronics"]:
+        if not branch_stock.has(branch):
+            branch_stock[branch] = _default_stock_for_branch(branch)
+    if not branch_stock.has(active_branch):
+        active_branch = "Grocery"
+    stock = branch_stock[active_branch].duplicate(true)
+
+func _switch_branch_inventory(next_branch: String) -> void:
+    branch_stock[active_branch] = stock.duplicate(true)
+    if not branch_stock.has(next_branch):
+        branch_stock[next_branch] = _default_stock_for_branch(next_branch)
+    stock = branch_stock[next_branch].duplicate(true)
