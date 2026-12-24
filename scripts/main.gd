@@ -29,6 +29,10 @@ var branch_stock := {}
 var branch_staff := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
 var branch_cogs := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
 var branch_payroll := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
+var competitor_prices := {}
+var market_demand := {}
+var market_timer := 0.0
+var market_day := 1
 var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
@@ -39,10 +43,15 @@ var product_box: VBoxContainer
 func _ready() -> void:
     _load_game()
     _initialize_branch_stocks()
+    _initialize_market()
     _build_ui()
     queue_redraw()
 
 func _process(delta: float) -> void:
+    market_timer += delta
+    if market_timer >= 60.0:
+        market_timer = 0.0
+        _advance_market_day()
     var keyboard := Vector2(
         Input.get_action_strength("ui_right") - Input.get_action_strength("ui_left"),
         Input.get_action_strength("ui_down") - Input.get_action_strength("ui_up")
@@ -156,6 +165,7 @@ func _build_ui() -> void:
     _build_business_office(root)
     _build_finance_panel(root)
     _build_branch_panel(root)
+    _build_market_panel(root)
     _make_controls(root)
     shop_panel = PanelContainer.new()
     shop_panel.position = Vector2(500, 85)
@@ -214,7 +224,7 @@ func _refresh_products() -> void:
         var row := HBoxContainer.new()
         product_box.add_child(row)
         var label := Label.new()
-        label.text = "%s | %s: %d | %s: %d" % [_product_name(key), _tr("المخزون","Stock"), stock[key], _tr("سعر البيع","Sell"), prices[key]]
+        label.text = "%s | %s: %d | %s: %d" % [_product_name(key), _tr("المخزون","Stock"), stock[key], _tr("سعر البيع","Sell"), _market_sale_price(key)]
         label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
         row.add_child(label)
         var buy := Button.new()
@@ -248,14 +258,15 @@ func _sell_product(key: String) -> void:
         status_text = _tr("المنتج غير متوفر في المخزون.", "Out of stock.")
     else:
         stock[key] -= 1
-        coins += prices[key]
-        sales_total += prices[key]
+        var sale_price := _market_sale_price(key)
+        coins += sale_price
+        sales_total += sale_price
         cost_of_goods_sold += costs[key]
         branch_cogs[active_branch] = int(branch_cogs.get(active_branch, 0)) + int(costs[key])
         customers_served += 1
-        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[key])
-        customer_satisfaction = mini(100, customer_satisfaction + 1)
-        _record_invoice("SALE", key, 1, prices[key], prices[key])
+        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + sale_price
+        _apply_competition_effect(key)
+        _record_invoice("SALE", key, 1, sale_price, sale_price)
         status_text = _tr("تم بيع وحدة من ", "Sold one ") + _product_name(key)
     branch_stock[active_branch] = stock.duplicate(true)
     _refresh_ui()
@@ -295,7 +306,7 @@ func _product_name(key: String) -> String:
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll, "competitor_prices": competitor_prices, "market_demand": market_demand, "market_day": market_day}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -330,6 +341,9 @@ func _load_game() -> void:
         branch_staff = parsed.get("branch_staff", branch_staff)
         branch_cogs = parsed.get("branch_cogs", branch_cogs)
         branch_payroll = parsed.get("branch_payroll", branch_payroll)
+        competitor_prices = parsed.get("competitor_prices", {})
+        market_demand = parsed.get("market_demand", {})
+        market_day = int(parsed.get("market_day", 1))
 
 
 func _build_business_office(root: Control) -> void:
@@ -424,7 +438,12 @@ func _serve_customer() -> void:
         customers_served += 1
         branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[key])
         customer_satisfaction = mini(100, customer_satisfaction + 1)
-        _record_invoice("SALE", key, 1, prices[key], prices[key])
+        var sale_price := _market_sale_price(key)
+        coins += sale_price - int(prices[key])
+        sales_total += sale_price - int(prices[key])
+        branch_revenue[active_branch] += sale_price - int(prices[key])
+        _apply_competition_effect(key)
+        _record_invoice("SALE", key, 1, sale_price, sale_price)
         status_text = _tr("تمت خدمة عميل وبيع ", "Customer served; sold ") + _product_name(key)
     branch_stock[active_branch] = stock.duplicate(true)
     _refresh_ui()
@@ -557,14 +576,15 @@ func _create_sales_invoice() -> void:
         status_text = _tr("لا يمكن إصدار فاتورة بيع: المخزون فارغ.", "Cannot create sales invoice: stock is empty.")
     else:
         stock[chosen] -= 1
-        coins += int(prices[chosen])
-        sales_total += int(prices[chosen])
+        var sale_price := _market_sale_price(chosen)
+        coins += sale_price
+        sales_total += sale_price
         cost_of_goods_sold += int(costs[chosen])
         branch_cogs[active_branch] = int(branch_cogs.get(active_branch, 0)) + int(costs[chosen])
         customers_served += 1
-        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[chosen])
-        customer_satisfaction = mini(100, customer_satisfaction + 1)
-        _record_invoice("SALE", chosen, 1, prices[chosen], prices[chosen])
+        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + sale_price
+        _apply_competition_effect(chosen)
+        _record_invoice("SALE", chosen, 1, sale_price, sale_price)
         branch_stock[active_branch] = stock.duplicate(true)
         status_text = _tr("تم إصدار فاتورة بيع للمنتج: ", "Sales invoice created for: ") + _product_name(chosen)
     branch_stock[active_branch] = stock.duplicate(true)
@@ -737,3 +757,108 @@ func _switch_branch_inventory(next_branch: String) -> void:
     if not branch_stock.has(next_branch):
         branch_stock[next_branch] = _default_stock_for_branch(next_branch)
     stock = branch_stock[next_branch].duplicate(true)
+
+
+func _initialize_market() -> void:
+    for key in prices.keys():
+        if not competitor_prices.has(key):
+            competitor_prices[key] = maxi(1, int(prices[key] * randf_range(0.88, 1.12)))
+        if not market_demand.has(key):
+            market_demand[key] = randi_range(55, 95)
+
+func _market_sale_price(key: String) -> int:
+    var base_price := int(prices.get(key, 1))
+    var competitor := int(competitor_prices.get(key, base_price))
+    var demand := int(market_demand.get(key, 70))
+    var adjusted := base_price
+    if competitor > base_price:
+        adjusted = int(round(base_price * 1.05))
+    elif competitor < base_price:
+        adjusted = int(round(base_price * 0.95))
+    if demand >= 85:
+        adjusted = int(round(adjusted * 1.05))
+    elif demand <= 40:
+        adjusted = int(round(adjusted * 0.95))
+    return maxi(1, adjusted)
+
+func _apply_competition_effect(key: String) -> void:
+    var competitor := int(competitor_prices.get(key, prices.get(key, 1)))
+    var our_price := _market_sale_price(key)
+    if our_price <= competitor:
+        customer_satisfaction = mini(100, customer_satisfaction + 2)
+    else:
+        customer_satisfaction = maxi(0, customer_satisfaction - 1)
+
+func _advance_market_day() -> void:
+    market_day += 1
+    for key in prices.keys():
+        competitor_prices[key] = maxi(1, int(int(competitor_prices.get(key, prices[key])) * randf_range(0.94, 1.07)))
+        market_demand[key] = clampi(int(market_demand.get(key, 70)) + randi_range(-12, 12), 20, 100)
+    status_text = _tr("تغيرت أسعار المنافسين والطلب في السوق - اليوم ", "Competitor prices and market demand changed - Day ") + str(market_day)
+    _refresh_market_panel()
+    _refresh_products()
+    _refresh_ui()
+    _save_game()
+
+func _build_market_panel(root: Control) -> void:
+    var market_btn := Button.new()
+    market_btn.text = _tr("السوق والمنافسون", "Market & Competitors")
+    market_btn.position = Vector2(12, 250)
+    market_btn.custom_minimum_size = Vector2(210, 44)
+    market_btn.pressed.connect(_open_market_panel)
+    root.add_child(market_btn)
+    var panel := PanelContainer.new()
+    panel.name = "MarketPanel"
+    panel.position = Vector2(500, 85)
+    panel.custom_minimum_size = Vector2(430, 430)
+    panel.visible = false
+    root.add_child(panel)
+    var box := VBoxContainer.new()
+    panel.add_child(box)
+    var title := Label.new()
+    title.text = _tr("حالة السوق والمنافسين", "Market & Competitors")
+    title.add_theme_font_size_override("font_size", 21)
+    box.add_child(title)
+    var day_label := Label.new()
+    day_label.name = "MarketDay"
+    box.add_child(day_label)
+    var list := VBoxContainer.new()
+    list.name = "MarketList"
+    box.add_child(list)
+    var refresh := Button.new()
+    refresh.text = _tr("تحديث السوق الآن", "Refresh market now")
+    refresh.pressed.connect(_advance_market_day)
+    box.add_child(refresh)
+    var close := Button.new()
+    close.text = _tr("إغلاق", "Close")
+    close.pressed.connect(func(): panel.visible = false)
+    box.add_child(close)
+    _refresh_market_panel()
+
+func _open_market_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/MarketPanel")
+    if panel:
+        panel.visible = true
+    _refresh_market_panel()
+
+func _refresh_market_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/MarketPanel")
+    if not panel:
+        return
+    var list := panel.find_child("MarketList", true, false) as VBoxContainer
+    var day_label := panel.find_child("MarketDay", true, false) as Label
+    if day_label:
+        day_label.text = _tr("اليوم التجاري: ", "Market day: ") + str(market_day)
+    if not list:
+        return
+    for child in list.get_children():
+        child.queue_free()
+    for key in stock.keys():
+        var row := Label.new()
+        row.text = "%s | %s: %d | %s: %d | %s: %d%%" % [
+            _product_name(key),
+            _tr("سعرنا","Our price"), _market_sale_price(key),
+            _tr("المنافس","Competitor"), int(competitor_prices.get(key, prices.get(key, 0))),
+            _tr("الطلب","Demand"), int(market_demand.get(key, 70))
+        ]
+        list.add_child(row)
