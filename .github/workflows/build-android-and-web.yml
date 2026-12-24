@@ -39,7 +39,7 @@ jobs:
       - name: Install Android SDK packages required by Godot 4.3
         run: |
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
-          sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" "cmdline-tools;latest"
+          sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" "cmdline-tools;latest" "cmake;3.10.2.4988404" "ndk;23.2.8568313"
           test -d "$ANDROID_HOME/build-tools/34.0.0"
           test -d "$ANDROID_HOME/platforms/android-34"
           echo "ANDROID_HOME=$ANDROID_HOME"
@@ -62,6 +62,10 @@ jobs:
           cat ~/.config/godot/editor_settings-4.3.tres
           test -x "$ANDROID_HOME/build-tools/34.0.0/zipalign"
           test -f "$ANDROID_HOME/platforms/android-34/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" version
+          test -d "$ANDROID_HOME/ndk/23.2.8568313"
+          test -d "$ANDROID_HOME/cmake/3.10.2.4988404"
 
       - name: Generate Android debug keystore
         run: |
@@ -70,7 +74,7 @@ jobs:
       - name: Build Android APK
         run: |
           mkdir -p build/android
-          godot --headless --path . --export-debug "Android" build/android/MY_BUSINESS.apk
+          godot --headless --verbose --path . --export-debug "Android" build/android/MY_BUSINESS.apk
 
       - name: Build Web version for iPhone and browsers
         run: |
