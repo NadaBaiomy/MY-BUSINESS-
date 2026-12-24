@@ -42,6 +42,19 @@ jobs:
           sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-33" "build-tools;33.0.2"
           test -d "$ANDROID_HOME/build-tools/33.0.2"
           test -d "$ANDROID_HOME/platforms/android-33"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls -la "$ANDROID_HOME/build-tools/33.0.2"
+          ls -la "$ANDROID_HOME/platforms/android-33"
+
+      - name: Configure Android SDK paths for Godot
+        run: |
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
 
       - name: Generate Android debug keystore
         run: |
