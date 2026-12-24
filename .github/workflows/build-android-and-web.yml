@@ -39,12 +39,12 @@ jobs:
       - name: Install Android SDK packages required by Godot 4.3
         run: |
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
-          sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-          test -d "$ANDROID_HOME/build-tools/33.0.2"
-          test -d "$ANDROID_HOME/platforms/android-33"
+          sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" "cmdline-tools;latest"
+          test -d "$ANDROID_HOME/build-tools/34.0.0"
+          test -d "$ANDROID_HOME/platforms/android-34"
           echo "ANDROID_HOME=$ANDROID_HOME"
-          ls -la "$ANDROID_HOME/build-tools/33.0.2"
-          ls -la "$ANDROID_HOME/platforms/android-33"
+          ls -la "$ANDROID_HOME/build-tools/34.0.0"
+          ls -la "$ANDROID_HOME/platforms/android-34"
 
       - name: Configure Android SDK paths for Godot
         run: |
@@ -60,8 +60,8 @@ jobs:
           export/android/java_sdk_path = "$JAVA_HOME_DETECTED"
           EOF
           cat ~/.config/godot/editor_settings-4.3.tres
-          test -x "$ANDROID_HOME/build-tools/33.0.2/zipalign"
-          test -f "$ANDROID_HOME/platforms/android-33/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/zipalign"
+          test -f "$ANDROID_HOME/platforms/android-34/android.jar"
 
       - name: Generate Android debug keystore
         run: |
