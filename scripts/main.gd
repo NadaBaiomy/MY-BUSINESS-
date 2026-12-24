@@ -33,6 +33,8 @@ var competitor_prices := {}
 var market_demand := {}
 var market_timer := 0.0
 var market_day := 1
+var customer_order: Dictionary = {}
+var order_time_left := 0.0
 var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
@@ -48,6 +50,17 @@ func _ready() -> void:
     queue_redraw()
 
 func _process(delta: float) -> void:
+    if not customer_order.is_empty():
+        order_time_left -= delta
+        if order_time_left <= 0.0:
+            customer_order.clear()
+            order_time_left = 0.0
+            customer_satisfaction = maxi(0, customer_satisfaction - 5)
+            status_text = _tr("انتهت مهلة الطلب وخسرت رضا العميل.", "Customer order expired; satisfaction decreased.")
+            _refresh_order_panel()
+            _refresh_branch_panel()
+            _refresh_ui()
+            _save_game()
     market_timer += delta
     if market_timer >= 60.0:
         market_timer = 0.0
@@ -166,6 +179,7 @@ func _build_ui() -> void:
     _build_finance_panel(root)
     _build_branch_panel(root)
     _build_market_panel(root)
+    _build_order_panel(root)
     _make_controls(root)
     shop_panel = PanelContainer.new()
     shop_panel.position = Vector2(500, 85)
@@ -308,7 +322,7 @@ func _product_name(key: String) -> String:
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll, "competitor_prices": competitor_prices, "market_demand": market_demand, "market_day": market_day}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll, "competitor_prices": competitor_prices, "market_demand": market_demand, "market_day": market_day, "customer_order": customer_order, "order_time_left": order_time_left}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -346,6 +360,8 @@ func _load_game() -> void:
         competitor_prices = parsed.get("competitor_prices", {})
         market_demand = parsed.get("market_demand", {})
         market_day = int(parsed.get("market_day", 1))
+        customer_order = parsed.get("customer_order", {})
+        order_time_left = float(parsed.get("order_time_left", 0.0))
 
 
 func _build_business_office(root: Control) -> void:
@@ -862,3 +878,119 @@ func _refresh_market_panel() -> void:
             _tr("الطلب","Demand"), int(market_demand.get(key, 70))
         ]
         list.add_child(row)
+
+
+func _build_order_panel(root: Control) -> void:
+    var order_btn := Button.new()
+    order_btn.text = _tr("طلبات العملاء", "Customer Orders")
+    order_btn.position = Vector2(240, 250)
+    order_btn.custom_minimum_size = Vector2(210, 44)
+    order_btn.pressed.connect(_open_order_panel)
+    root.add_child(order_btn)
+    var panel := PanelContainer.new()
+    panel.name = "OrderPanel"
+    panel.position = Vector2(500, 85)
+    panel.custom_minimum_size = Vector2(430, 430)
+    panel.visible = false
+    root.add_child(panel)
+    var box := VBoxContainer.new()
+    panel.add_child(box)
+    var title := Label.new()
+    title.text = _tr("طلبات العملاء والعقود", "Customer Orders & Contracts")
+    title.add_theme_font_size_override("font_size", 21)
+    box.add_child(title)
+    var info := Label.new()
+    info.name = "OrderInfo"
+    info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    box.add_child(info)
+    var generate := Button.new()
+    generate.text = _tr("استقبال طلب جديد", "Receive a new order")
+    generate.pressed.connect(_generate_customer_order)
+    box.add_child(generate)
+    var fulfill := Button.new()
+    fulfill.text = _tr("تجهيز وتسليم الطلب", "Prepare and deliver order")
+    fulfill.pressed.connect(_fulfill_customer_order)
+    box.add_child(fulfill)
+    var close := Button.new()
+    close.text = _tr("إغلاق", "Close")
+    close.pressed.connect(func(): panel.visible = false)
+    box.add_child(close)
+    _refresh_order_panel()
+
+func _open_order_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/OrderPanel")
+    if panel:
+        panel.visible = true
+    _refresh_order_panel()
+
+func _generate_customer_order() -> void:
+    if not customer_order.is_empty():
+        status_text = _tr("لديك طلب قائم بالفعل. سلّمه أولًا.", "You already have an active order. Fulfill it first.")
+        _refresh_ui()
+        return
+    var products: Array = stock.keys()
+    if products.is_empty():
+        status_text = _tr("لا توجد منتجات في هذا الفرع.", "No products are available in this branch.")
+        _refresh_ui()
+        return
+    var product: String = str(products[randi_range(0, products.size() - 1)])
+    var quantity := randi_range(2, 4)
+    var reward := int(round(_market_sale_price(product) * quantity * 1.2))
+    customer_order = {"product": product, "quantity": quantity, "reward": reward, "branch": active_branch}
+    order_time_left = 120.0
+    status_text = _tr("استلمت طلب عميل جديد!", "A new customer order has arrived!")
+    _refresh_order_panel()
+    _refresh_ui()
+    _save_game()
+
+func _fulfill_customer_order() -> void:
+    if customer_order.is_empty():
+        status_text = _tr("لا يوجد طلب نشط لتسليمه.", "There is no active order to deliver.")
+    elif str(customer_order.get("branch", "")) != active_branch:
+        status_text = _tr("انتقل إلى الفرع الذي استلم الطلب منه.", "Switch to the branch that received this order.")
+    else:
+        var product := str(customer_order.get("product", ""))
+        var quantity := int(customer_order.get("quantity", 0))
+        if int(stock.get(product, 0)) < quantity:
+            status_text = _tr("المخزون لا يكفي لتنفيذ الطلب.", "Not enough stock to fulfill this order.")
+        else:
+            stock[product] -= quantity
+            var reward := int(customer_order.get("reward", 0))
+            coins += reward
+            sales_total += reward
+            branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + reward
+            cost_of_goods_sold += int(costs.get(product, 0)) * quantity
+            branch_cogs[active_branch] = int(branch_cogs.get(active_branch, 0)) + int(costs.get(product, 0)) * quantity
+            customers_served += 1
+            customer_satisfaction = mini(100, customer_satisfaction + 5)
+            for i in range(quantity):
+                _record_invoice("SALE", product, 1, int(round(float(reward) / quantity)), int(round(float(reward) / quantity)))
+            customer_order.clear()
+            order_time_left = 0.0
+            status_text = _tr("تم تسليم الطلب بنجاح واستلام المكافأة!", "Order delivered successfully; reward received!")
+    branch_stock[active_branch] = stock.duplicate(true)
+    _refresh_order_panel()
+    _refresh_products()
+    _refresh_ui()
+    _refresh_finance_report()
+    _refresh_branch_panel()
+    _save_game()
+
+func _refresh_order_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/OrderPanel")
+    if not panel:
+        return
+    var info := panel.find_child("OrderInfo", true, false) as Label
+    if not info:
+        return
+    if customer_order.is_empty():
+        info.text = _tr("لا يوجد طلب حالي. استقبلي طلبًا جديدًا لتحصلي على مكافأة إضافية.", "No active order. Receive a new order for an extra reward.")
+    else:
+        var product := str(customer_order.get("product", ""))
+        var quantity := int(customer_order.get("quantity", 0))
+        var reward := int(customer_order.get("reward", 0))
+        var seconds := int(ceil(order_time_left))
+        info.text = _tr(
+            "الفرع: %s\\nالمنتج: %s\\nالكمية المطلوبة: %d\\nالمكافأة: %d\\nالوقت المتبقي: %d ثانية",
+            "Branch: %s\\nProduct: %s\\nQuantity: %d\\nReward: %d\\nTime left: %d sec"
+        ) % [str(customer_order.get("branch", "")), _product_name(product), quantity, reward, seconds]
