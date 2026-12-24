@@ -1,0 +1,268 @@
+extends Node2D
+
+# MY BUSINESS - playable offline prototype
+const SAVE_PATH := "user://my_business_save.json"
+const TILE_W := 96.0
+const TILE_H := 48.0
+
+var player_pos := Vector2(0, 0)
+var move_dir := Vector2.ZERO
+var coins := 5000
+var stock := {"Water": 10, "Juice": 8, "Chips": 8, "Milk": 5}
+var prices := {"Water": 8, "Juice": 15, "Chips": 12, "Milk": 22}
+var costs := {"Water": 5, "Juice": 10, "Chips": 8, "Milk": 15}
+var sales_total := 0
+var language := "en"
+var status_text := "Welcome! Visit the grocery store."
+var ui_layer: CanvasLayer
+var hud_label: Label
+var status_label: Label
+var shop_panel: PanelContainer
+var product_box: VBoxContainer
+
+func _ready() -> void:
+    _load_game()
+    _build_ui()
+    queue_redraw()
+
+func _process(delta: float) -> void:
+    var keyboard := Vector2(
+        Input.get_action_strength("ui_right") - Input.get_action_strength("ui_left"),
+        Input.get_action_strength("ui_down") - Input.get_action_strength("ui_up")
+    )
+    var direction := move_dir + keyboard
+    if direction.length() > 1.0:
+        direction = direction.normalized()
+    player_pos += direction * 180.0 * delta
+    player_pos.x = clamp(player_pos.x, -430.0, 430.0)
+    player_pos.y = clamp(player_pos.y, -180.0, 180.0)
+    queue_redraw()
+
+func _world_to_screen(p: Vector2) -> Vector2:
+    return Vector2((p.x - p.y) * 0.72, (p.x + p.y) * 0.36)
+
+func _draw() -> void:
+    for x in range(-7, 8):
+        for y in range(-5, 6):
+            var p := _world_to_screen(Vector2(x * 64, y * 64))
+            var color := Color("#82bd72") if (x + y) % 2 == 0 else Color("#8ac779")
+            _draw_diamond(p, TILE_W, TILE_H, color)
+    for i in range(-5, 6):
+        var p := _world_to_screen(Vector2(i * 64, 0))
+        _draw_diamond(p, TILE_W, TILE_H, Color("#b9b3a5"))
+    for p in [Vector2(-350,-120), Vector2(-300,130), Vector2(330,-130), Vector2(360,100), Vector2(-80,180)]:
+        _draw_tree(_world_to_screen(p))
+    _draw_building(_world_to_screen(Vector2(170, -80)), Color("#f2a65a"), "GROCERY")
+    _draw_building(_world_to_screen(Vector2(-190, 80)), Color("#78a9d8"), "HOME")
+    var pp := _world_to_screen(player_pos)
+    var shadow := PackedVector2Array()
+    for i in range(16):
+        var a := TAU * float(i) / 16.0
+        shadow.append(pp + Vector2(cos(a) * 13.0, 15.0 + sin(a) * 6.0))
+    draw_colored_polygon(shadow, Color(0,0,0,0.2))
+    draw_circle(pp + Vector2(0,-8), 13, Color("#f2c6a0"))
+    draw_colored_polygon(PackedVector2Array([pp+Vector2(-12,5),pp+Vector2(12,5),pp+Vector2(10,27),pp+Vector2(-10,27)]), Color("#4e75c9"))
+    draw_circle(pp + Vector2(-4,-10), 2, Color("#333333"))
+    draw_circle(pp + Vector2(4,-10), 2, Color("#333333"))
+    if player_pos.distance_to(Vector2(170,-80)) < 110:
+        draw_string(ThemeDB.fallback_font, pp + Vector2(-80,-38), _tr("اضغط متجر", "TAP SHOP"), HORIZONTAL_ALIGNMENT_CENTER, 160, 18, Color.WHITE)
+
+func _draw_diamond(center: Vector2, w: float, h: float, color: Color) -> void:
+    draw_colored_polygon(PackedVector2Array([
+        center + Vector2(0,-h/2), center + Vector2(w/2,0),
+        center + Vector2(0,h/2), center + Vector2(-w/2,0)
+    ]), color)
+    draw_polyline(PackedVector2Array([
+        center + Vector2(0,-h/2), center + Vector2(w/2,0),
+        center + Vector2(0,h/2), center + Vector2(-w/2,0),
+        center + Vector2(0,-h/2)
+    ]), Color(0,0,0,0.08), 1.0)
+
+func _draw_tree(p: Vector2) -> void:
+    draw_rect(Rect2(p + Vector2(-5,0), Vector2(10,24)), Color("#815334"))
+    draw_circle(p + Vector2(0,-12), 22, Color("#327d4b"))
+    draw_circle(p + Vector2(-12,-6), 14, Color("#45975a"))
+    draw_circle(p + Vector2(12,-7), 14, Color("#55a965"))
+
+func _draw_building(p: Vector2, wall: Color, sign: String) -> void:
+    var top := PackedVector2Array([p+Vector2(0,-65),p+Vector2(70,-32),p+Vector2(0,2),p+Vector2(-70,-32)])
+    draw_colored_polygon(top, wall.lightened(0.2))
+    draw_colored_polygon(PackedVector2Array([p+Vector2(-70,-32),p+Vector2(0,2),p+Vector2(0,68),p+Vector2(-70,32)]), wall.darkened(0.12))
+    draw_colored_polygon(PackedVector2Array([p+Vector2(0,2),p+Vector2(70,-32),p+Vector2(70,32),p+Vector2(0,68)]), wall.darkened(0.25))
+    draw_rect(Rect2(p+Vector2(-23,5), Vector2(24,42)), Color("#5a4438"))
+    draw_rect(Rect2(p+Vector2(18,10), Vector2(28,22)), Color("#a8e0e8"))
+    draw_string(ThemeDB.fallback_font, p+Vector2(-48,-40), sign, HORIZONTAL_ALIGNMENT_CENTER, 96, 13, Color("#263238"))
+
+func _build_ui() -> void:
+    ui_layer = CanvasLayer.new()
+    add_child(ui_layer)
+    var root := Control.new()
+    root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    ui_layer.add_child(root)
+    var top := PanelContainer.new()
+    top.position = Vector2(12, 10)
+    top.custom_minimum_size = Vector2(340, 74)
+    root.add_child(top)
+    var top_row := HBoxContainer.new()
+    top.add_child(top_row)
+    hud_label = Label.new()
+    hud_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    hud_label.add_theme_font_size_override("font_size", 18)
+    top_row.add_child(hud_label)
+    var lang_btn := Button.new()
+    lang_btn.text = "عربي / EN"
+    lang_btn.pressed.connect(_toggle_language)
+    top_row.add_child(lang_btn)
+    status_label = Label.new()
+    status_label.position = Vector2(12, 92)
+    status_label.add_theme_color_override("font_color", Color.WHITE)
+    status_label.add_theme_font_size_override("font_size", 17)
+    root.add_child(status_label)
+    var shop_btn := Button.new()
+    shop_btn.text = _tr("افتح البقالة", "Open Grocery")
+    shop_btn.position = Vector2(12, 135)
+    shop_btn.custom_minimum_size = Vector2(180, 48)
+    shop_btn.pressed.connect(_open_shop)
+    root.add_child(shop_btn)
+    var save_btn := Button.new()
+    save_btn.text = _tr("حفظ", "Save")
+    save_btn.position = Vector2(202, 135)
+    save_btn.custom_minimum_size = Vector2(100, 48)
+    save_btn.pressed.connect(_save_game)
+    root.add_child(save_btn)
+    _make_controls(root)
+    shop_panel = PanelContainer.new()
+    shop_panel.position = Vector2(500, 85)
+    shop_panel.custom_minimum_size = Vector2(430, 430)
+    shop_panel.visible = false
+    root.add_child(shop_panel)
+    var shop_v := VBoxContainer.new()
+    shop_panel.add_child(shop_v)
+    var title := Label.new()
+    title.text = _tr("البقالة - شراء وبيع", "Grocery - Buy & Sell")
+    title.add_theme_font_size_override("font_size", 22)
+    shop_v.add_child(title)
+    product_box = VBoxContainer.new()
+    shop_v.add_child(product_box)
+    var close_btn := Button.new()
+    close_btn.text = _tr("إغلاق", "Close")
+    close_btn.pressed.connect(func(): shop_panel.visible = false)
+    shop_v.add_child(close_btn)
+    _refresh_ui()
+
+func _make_controls(root: Control) -> void:
+    var pad := GridContainer.new()
+    pad.columns = 3
+    pad.position = Vector2(12, 430)
+    pad.add_theme_constant_override("h_separation", 4)
+    pad.add_theme_constant_override("v_separation", 4)
+    root.add_child(pad)
+    var mapping := [
+        ["", Vector2.ZERO], ["↑", Vector2.UP], ["", Vector2.ZERO],
+        ["←", Vector2.LEFT], ["↓", Vector2.DOWN], ["→", Vector2.RIGHT]
+    ]
+    for item in mapping:
+        var b := Button.new()
+        b.text = item[0]
+        b.custom_minimum_size = Vector2(58, 48)
+        if item[0] == "":
+            b.disabled = true
+        else:
+            var d: Vector2 = item[1]
+            b.button_down.connect(func(): move_dir += d)
+            b.button_up.connect(func(): move_dir -= d)
+        pad.add_child(b)
+
+func _open_shop() -> void:
+    shop_panel.visible = true
+    _refresh_products()
+
+func _refresh_products() -> void:
+    for child in product_box.get_children():
+        child.queue_free()
+    for key in stock.keys():
+        var row := HBoxContainer.new()
+        product_box.add_child(row)
+        var label := Label.new()
+        label.text = "%s | %s: %d | %s: %d" % [_product_name(key), _tr("المخزون","Stock"), stock[key], _tr("سعر البيع","Sell"), prices[key]]
+        label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        row.add_child(label)
+        var buy := Button.new()
+        buy.text = _tr("شراء","Buy")
+        buy.pressed.connect(func(): _buy_product(key))
+        row.add_child(buy)
+        var sell := Button.new()
+        sell.text = _tr("بيع","Sell")
+        sell.pressed.connect(func(): _sell_product(key))
+        row.add_child(sell)
+
+func _buy_product(key: String) -> void:
+    var amount := 5
+    var total: int = costs[key] * amount
+    if coins < total:
+        status_text = _tr("رصيدك لا يكفي للشراء.", "Not enough money.")
+    else:
+        coins -= total
+        stock[key] += amount
+        status_text = _tr("اشتريت 5 وحدات من ", "Bought 5 units of ") + _product_name(key)
+    _refresh_ui()
+    _refresh_products()
+    _save_game()
+
+func _sell_product(key: String) -> void:
+    if stock[key] <= 0:
+        status_text = _tr("المنتج غير متوفر في المخزون.", "Out of stock.")
+    else:
+        stock[key] -= 1
+        coins += prices[key]
+        sales_total += prices[key]
+        status_text = _tr("تم بيع وحدة من ", "Sold one ") + _product_name(key)
+    _refresh_ui()
+    _refresh_products()
+    _save_game()
+
+func _refresh_ui() -> void:
+    if hud_label:
+        hud_label.text = "%s: %d     %s: %d" % [_tr("الرصيد","Cash"), coins, _tr("المبيعات","Sales"), sales_total]
+    if status_label:
+        status_label.text = _tr("الحالة: ", "Status: ") + status_text
+
+func _toggle_language() -> void:
+    language = "ar" if language == "en" else "en"
+    for child in ui_layer.get_children():
+        child.queue_free()
+    _build_ui()
+
+func _tr(ar: String, en: String) -> String:
+    return ar if language == "ar" else en
+
+func _product_name(key: String) -> String:
+    var names := {
+        "Water": _tr("مياه","Water"),
+        "Juice": _tr("عصير","Juice"),
+        "Chips": _tr("شيبسي","Chips"),
+        "Milk": _tr("لبن","Milk")
+    }
+    return names[key]
+
+func _save_game() -> void:
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language}
+    var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+    if file:
+        file.store_string(JSON.stringify(data))
+        status_text = _tr("تم حفظ تقدمك.", "Progress saved.")
+        _refresh_ui()
+
+func _load_game() -> void:
+    if not FileAccess.file_exists(SAVE_PATH):
+        return
+    var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
+    if not file:
+        return
+    var parsed = JSON.parse_string(file.get_as_text())
+    if typeof(parsed) == TYPE_DICTIONARY:
+        coins = int(parsed.get("coins", coins))
+        stock = parsed.get("stock", stock)
+        sales_total = int(parsed.get("sales_total", 0))
+        player_pos = Vector2(float(parsed.get("player_x", 0)), float(parsed.get("player_y", 0)))
+        language = str(parsed.get("language", "en"))
