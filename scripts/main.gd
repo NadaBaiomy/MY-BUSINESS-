@@ -21,6 +21,10 @@ var supplier_spend := 0
 var cost_of_goods_sold := 0
 var invoice_history: Array = []
 var invoice_sequence := 1
+var active_branch := "Grocery"
+var unlocked_branches: Array = ["Grocery"]
+var branch_revenue := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
+var customer_satisfaction := 50
 var business_panel: PanelContainer
 var ui_layer: CanvasLayer
 var hud_label: Label
@@ -146,6 +150,7 @@ func _build_ui() -> void:
     root.add_child(office_btn)
     _build_business_office(root)
     _build_finance_panel(root)
+    _build_branch_panel(root)
     _make_controls(root)
     shop_panel = PanelContainer.new()
     shop_panel.position = Vector2(500, 85)
@@ -236,6 +241,8 @@ func _sell_product(key: String) -> void:
         sales_total += prices[key]
         cost_of_goods_sold += costs[key]
         customers_served += 1
+        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[key])
+        customer_satisfaction = mini(100, customer_satisfaction + 1)
         _record_invoice("SALE", key, 1, prices[key], prices[key])
         status_text = _tr("تم بيع وحدة من ", "Sold one ") + _product_name(key)
     _refresh_ui()
@@ -267,7 +274,7 @@ func _product_name(key: String) -> String:
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -294,6 +301,10 @@ func _load_game() -> void:
         cost_of_goods_sold = int(parsed.get("cost_of_goods_sold", 0))
         invoice_history = parsed.get("invoice_history", [])
         invoice_sequence = int(parsed.get("invoice_sequence", 1))
+        active_branch = str(parsed.get("active_branch", "Grocery"))
+        unlocked_branches = parsed.get("unlocked_branches", ["Grocery"])
+        branch_revenue = parsed.get("branch_revenue", branch_revenue)
+        customer_satisfaction = int(parsed.get("customer_satisfaction", 50))
 
 
 func _build_business_office(root: Control) -> void:
@@ -383,6 +394,8 @@ func _serve_customer() -> void:
         sales_total += int(prices[key])
         cost_of_goods_sold += int(costs[key])
         customers_served += 1
+        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[key])
+        customer_satisfaction = mini(100, customer_satisfaction + 1)
         _record_invoice("SALE", key, 1, prices[key], prices[key])
         status_text = _tr("تمت خدمة عميل وبيع ", "Customer served; sold ") + _product_name(key)
     _refresh_ui()
@@ -513,6 +526,8 @@ func _create_sales_invoice() -> void:
         sales_total += int(prices[chosen])
         cost_of_goods_sold += int(costs[chosen])
         customers_served += 1
+        branch_revenue[active_branch] = int(branch_revenue.get(active_branch, 0)) + int(prices[chosen])
+        customer_satisfaction = mini(100, customer_satisfaction + 1)
         _record_invoice("SALE", chosen, 1, prices[chosen], prices[chosen])
         status_text = _tr("تم إصدار فاتورة بيع للمنتج: ", "Sales invoice created for: ") + _product_name(chosen)
     _refresh_ui()
@@ -544,3 +559,106 @@ func _refresh_finance_report() -> void:
             var kind := _tr("شراء", "BUY") if invoice.get("type", "") == "PURCHASE" else _tr("بيع", "SELL")
             lines.append("#%d %s | %s x%d | %d" % [invoice.get("number", 0), kind, _product_name(str(invoice.get("product", "Water"))), invoice.get("quantity", 0), invoice.get("total", 0)])
         history.text = _tr("آخر الفواتير:\n", "Recent invoices:\n") + ("\n".join(lines) if not lines.is_empty() else _tr("لا توجد فواتير بعد.", "No invoices yet."))
+
+
+func _build_branch_panel(root: Control) -> void:
+    var branches_btn := Button.new()
+    branches_btn.text = _tr("الفروع والتوسع", "Branches & Expansion")
+    branches_btn.position = Vector2(240, 195)
+    branches_btn.custom_minimum_size = Vector2(210, 44)
+    branches_btn.pressed.connect(_open_branch_panel)
+    root.add_child(branches_btn)
+    var panel := PanelContainer.new()
+    panel.name = "BranchPanel"
+    panel.position = Vector2(500, 85)
+    panel.custom_minimum_size = Vector2(430, 430)
+    panel.visible = false
+    root.add_child(panel)
+    var box := VBoxContainer.new()
+    panel.add_child(box)
+    var title := Label.new()
+    title.text = _tr("إدارة الفروع والتوسع", "Branch Management & Expansion")
+    title.add_theme_font_size_override("font_size", 21)
+    box.add_child(title)
+    var description := Label.new()
+    description.text = _tr("افتح فروعًا جديدة لزيادة إمبراطوريتك التجارية.", "Unlock new stores to grow your business empire.")
+    description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    box.add_child(description)
+    var branch_list := VBoxContainer.new()
+    branch_list.name = "BranchList"
+    box.add_child(branch_list)
+    var satisfaction := Label.new()
+    satisfaction.name = "SatisfactionLabel"
+    box.add_child(satisfaction)
+    var close := Button.new()
+    close.text = _tr("إغلاق", "Close")
+    close.pressed.connect(func(): panel.visible = false)
+    box.add_child(close)
+    _refresh_branch_panel()
+
+func _open_branch_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/BranchPanel")
+    if panel:
+        panel.visible = true
+    _refresh_branch_panel()
+
+func _refresh_branch_panel() -> void:
+    var panel := get_node_or_null("CanvasLayer/Control/BranchPanel")
+    if not panel:
+        return
+    var list := panel.find_child("BranchList", true, false) as VBoxContainer
+    var satisfaction := panel.find_child("SatisfactionLabel", true, false) as Label
+    if not list:
+        return
+    for child in list.get_children():
+        child.queue_free()
+    var branch_names := {
+        "Grocery": _tr("البقالة الرئيسية", "Main Grocery"),
+        "Cafe": _tr("كافيه", "Cafe"),
+        "Restaurant": _tr("مطعم", "Restaurant"),
+        "Clothing": _tr("محل ملابس", "Clothing Store"),
+        "Electronics": _tr("محل إلكترونيات", "Electronics Store")
+    }
+    var branch_costs := {"Cafe": 2500, "Restaurant": 5000, "Clothing": 8000, "Electronics": 12000}
+    for branch in ["Grocery", "Cafe", "Restaurant", "Clothing", "Electronics"]:
+        var row := HBoxContainer.new()
+        list.add_child(row)
+        var info := Label.new()
+        var is_open: bool = unlocked_branches.has(branch)
+        var cost := int(branch_costs.get(branch, 0))
+        info.text = "%s | %s: %d" % [branch_names[branch], _tr("الإيراد","Revenue"), int(branch_revenue.get(branch, 0))]
+        info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        row.add_child(info)
+        var action := Button.new()
+        if is_open:
+            action.text = _tr("مفتوح", "Open") if branch == active_branch else _tr("اختيار", "Select")
+            action.disabled = branch == active_branch
+            action.pressed.connect(_select_branch.bind(branch))
+        else:
+            action.text = "%s %d" % [_tr("فتح","Unlock"), cost]
+            action.pressed.connect(_unlock_branch.bind(branch, cost))
+        row.add_child(action)
+    if satisfaction:
+        satisfaction.text = _tr("رضا العملاء: %d/100", "Customer satisfaction: %d/100") % customer_satisfaction
+
+func _select_branch(branch: String) -> void:
+    if not unlocked_branches.has(branch):
+        return
+    active_branch = branch
+    status_text = _tr("تم اختيار الفرع: ", "Active branch: ") + branch
+    _refresh_branch_panel()
+    _refresh_ui()
+    _save_game()
+
+func _unlock_branch(branch: String, cost: int) -> void:
+    if unlocked_branches.has(branch):
+        return
+    if coins < cost:
+        status_text = _tr("الرصيد لا يكفي لفتح هذا الفرع.", "Not enough cash to unlock this branch.")
+    else:
+        coins -= cost
+        unlocked_branches.append(branch)
+        status_text = _tr("تم افتتاح فرع جديد: ", "New branch opened: ") + branch
+    _refresh_branch_panel()
+    _refresh_ui()
+    _save_game()
