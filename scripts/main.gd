@@ -30,6 +30,7 @@ var branch_staff := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "E
 var branch_cogs := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
 var branch_payroll := {"Grocery": 0, "Cafe": 0, "Restaurant": 0, "Clothing": 0, "Electronics": 0}
 var competitor_prices := {}
+var competitor_businesses: Array = []
 var market_demand := {}
 var market_timer := 0.0
 var market_day := 1
@@ -55,6 +56,7 @@ func _ready() -> void:
     _load_game()
     _initialize_branch_stocks()
     _initialize_market()
+    _initialize_competitors()
     _refresh_daily_missions()
     _build_ui()
     queue_redraw()
@@ -344,7 +346,7 @@ func _product_name(key: String) -> String:
     return names[key]
 
 func _save_game() -> void:
-    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll, "competitor_prices": competitor_prices, "market_demand": market_demand, "market_day": market_day, "customer_order": customer_order, "order_time_left": order_time_left, "mission_day": mission_day, "mission_type": mission_type, "mission_progress": mission_progress, "mission_completed": mission_completed, "player_xp": player_xp, "player_level": player_level, "fulfilled_orders": fulfilled_orders, "achievement_flags": achievement_flags}
+    var data := {"coins": coins, "stock": stock, "sales_total": sales_total, "player_x": player_pos.x, "player_y": player_pos.y, "language": language, "staff_count": staff_count, "customers_served": customers_served, "payroll_expense": payroll_expense, "supplier_spend": supplier_spend, "cost_of_goods_sold": cost_of_goods_sold, "invoice_history": invoice_history, "invoice_sequence": invoice_sequence, "active_branch": active_branch, "unlocked_branches": unlocked_branches, "branch_revenue": branch_revenue, "customer_satisfaction": customer_satisfaction, "branch_stock": branch_stock, "branch_staff": branch_staff, "branch_cogs": branch_cogs, "branch_payroll": branch_payroll, "competitor_prices": competitor_prices, "competitor_businesses": competitor_businesses, "market_demand": market_demand, "market_day": market_day, "customer_order": customer_order, "order_time_left": order_time_left, "mission_day": mission_day, "mission_type": mission_type, "mission_progress": mission_progress, "mission_completed": mission_completed, "player_xp": player_xp, "player_level": player_level, "fulfilled_orders": fulfilled_orders, "achievement_flags": achievement_flags}
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
     if file:
         file.store_string(JSON.stringify(data))
@@ -380,6 +382,7 @@ func _load_game() -> void:
         branch_cogs = parsed.get("branch_cogs", branch_cogs)
         branch_payroll = parsed.get("branch_payroll", branch_payroll)
         competitor_prices = parsed.get("competitor_prices", {})
+        competitor_businesses = parsed.get("competitor_businesses", [])
         market_demand = parsed.get("market_demand", {})
         market_day = int(parsed.get("market_day", 1))
         customer_order = parsed.get("customer_order", {})
@@ -815,6 +818,51 @@ func _initialize_market() -> void:
         if not market_demand.has(key):
             market_demand[key] = randi_range(55, 95)
 
+
+func _initialize_competitors() -> void:
+    if competitor_businesses.is_empty():
+        competitor_businesses = [
+            {"name_ar": "سوبر ماركت النجم", "name_en": "Star Market", "price_factor": 0.96, "cash": 6500, "sales": 0, "reputation": 55, "daily_sales": 0},
+            {"name_ar": "متجر المدينة", "name_en": "City Store", "price_factor": 1.02, "cash": 8200, "sales": 0, "reputation": 62, "daily_sales": 0},
+            {"name_ar": "أسواق البركة", "name_en": "Baraka Stores", "price_factor": 1.08, "cash": 5100, "sales": 0, "reputation": 48, "daily_sales": 0}
+        ]
+    _simulate_competitors(false)
+
+func _simulate_competitors(advance: bool = true) -> void:
+    if competitor_businesses.is_empty():
+        return
+    var price_totals := {}
+    for key in prices.keys():
+        price_totals[key] = 0
+    for i in range(competitor_businesses.size()):
+        var rival: Dictionary = competitor_businesses[i].duplicate(true)
+        if advance:
+            rival["price_factor"] = clampf(float(rival.get("price_factor", 1.0)) + randf_range(-0.025, 0.025), 0.85, 1.15)
+            var daily_sales := 0
+            var daily_revenue := 0
+            for key in prices.keys():
+                var demand := int(market_demand.get(key, 70))
+                var units := randi_range(0, maxi(1, int(round(float(demand) / 28.0))))
+                var rival_price := maxi(1, int(round(float(prices[key]) * float(rival["price_factor"]))))
+                daily_sales += units
+                daily_revenue += units * rival_price
+                price_totals[key] += rival_price
+            rival["daily_sales"] = daily_sales
+            rival["sales"] = int(rival.get("sales", 0)) + daily_sales
+            rival["cash"] = int(rival.get("cash", 0)) + daily_revenue - randi_range(80, 220)
+            if daily_sales > 0:
+                rival["reputation"] = clampi(int(rival.get("reputation", 50)) + randi_range(-1, 2), 0, 100)
+            else:
+                rival["reputation"] = maxi(0, int(rival.get("reputation", 50)) - 1)
+        else:
+            for key in prices.keys():
+                var rival_price := maxi(1, int(round(float(prices[key]) * float(rival.get("price_factor", 1.0)))))
+                price_totals[key] += rival_price
+        competitor_businesses[i] = rival
+    for key in prices.keys():
+        competitor_prices[key] = maxi(1, int(round(float(price_totals[key]) / competitor_businesses.size())))
+    _refresh_market_panel()
+
 func _market_sale_price(key: String) -> int:
     var base_price := int(prices.get(key, 1))
     var competitor := int(competitor_prices.get(key, base_price))
@@ -842,9 +890,9 @@ func _advance_market_day() -> void:
     market_day += 1
     _refresh_daily_missions()
     for key in prices.keys():
-        competitor_prices[key] = maxi(1, int(int(competitor_prices.get(key, prices[key])) * randf_range(0.94, 1.07)))
         market_demand[key] = clampi(int(market_demand.get(key, 70)) + randi_range(-12, 12), 20, 100)
-    status_text = _tr("تغيرت أسعار المنافسين والطلب في السوق - اليوم ", "Competitor prices and market demand changed - Day ") + str(market_day)
+    _simulate_competitors()
+    status_text = _tr("تحرك المنافسون وتغيرت حركة السوق - اليوم ", "Competitors made their moves - Market day ") + str(market_day)
     _refresh_market_panel()
     _refresh_products()
     _refresh_ui()
@@ -903,6 +951,14 @@ func _refresh_market_panel() -> void:
         return
     for child in list.get_children():
         child.queue_free()
+    for rival in competitor_businesses:
+        var rival_row := Label.new()
+        var rival_name := str(rival.get("name_ar", "")) if language == "ar" else str(rival.get("name_en", ""))
+        rival_row.text = "%s | %s: %d | %s: %d | %s: %d" % [rival_name, _tr("الرصيد","Cash"), int(rival.get("cash", 0)), _tr("مبيعات إجمالية","Total sales"), int(rival.get("sales", 0)), _tr("السمعة","Reputation"), int(rival.get("reputation", 0))]
+        list.add_child(rival_row)
+    var divider_label := Label.new()
+    divider_label.text = _tr("أسعار المنتجات في السوق:", "Product market prices:")
+    list.add_child(divider_label)
     for key in stock.keys():
         var row := Label.new()
         row.text = "%s | %s: %d | %s: %d | %s: %d%%" % [
